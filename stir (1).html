@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>STIR — frame the light</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,500;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg-deep: #020508;
+    --ink: #e7f3f0;
+    --ink-dim: #7fa39a;
+    --teal: #5eead4;
+    --line: rgba(94, 234, 212, 0.18);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; height:100%; background:var(--bg-deep); overflow:hidden; font-family:'IBM Plex Mono', monospace; color:var(--ink); }
+  #stage { position:relative; width:100vw; height:100vh; background:#000; }
+  video { display:none; }
+  canvas#scene { position:absolute; inset:0; width:100%; height:100%; }
+  .veil { position:absolute; inset:0; pointer-events:none;
+    background:
+      radial-gradient(60% 50% at 50% 100%, rgba(2,5,8,0.55) 0%, rgba(2,5,8,0) 60%),
+      radial-gradient(80% 40% at 50% 0%, rgba(2,5,8,0.6) 0%, rgba(2,5,8,0) 55%);
+  }
+  header { position:absolute; top:0; left:0; right:0; padding:clamp(16px,3vw,34px) clamp(16px,3vw,34px) 0; display:flex; justify-content:space-between; align-items:flex-start; z-index:5; }
+  .wordmark { font-family:'Fraunces', serif; font-weight:500; font-style:italic; font-size:clamp(22px,3vw,30px); color:var(--ink); text-shadow:0 0 18px rgba(94,234,212,0.25); pointer-events:none; }
+  .wordmark span { color:var(--teal); font-style:normal; }
+  .headerRight { display:flex; align-items:flex-start; gap:14px; }
+  .status { text-align:right; font-size:11px; letter-spacing:0.14em; text-transform:uppercase; color:var(--ink-dim); line-height:1.7; pointer-events:none; padding-top:6px; }
+  .status .dot { display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:6px; background:#4b5f5a; transition:background .4s, box-shadow .4s; }
+  .status.live .dot { background:var(--teal); box-shadow:0 0 8px 2px rgba(94,234,212,0.6); }
+  .gearBtn { width:34px; height:34px; border-radius:50%; background:rgba(94,234,212,0.08); border:1px solid var(--line); color:var(--teal); font-size:15px; cursor:pointer; display:flex; align-items:center; justify-content:center; }
+  .gearBtn:hover { background:rgba(94,234,212,0.16); }
+  #panel { position:absolute; top:66px; right:clamp(16px,3vw,34px); background:rgba(4,12,16,0.88); border:1px solid var(--line); border-radius:16px; padding:16px 18px; backdrop-filter: blur(6px); z-index:6; min-width:200px; display:none; }
+  #panel.open { display:block; }
+  #panel h3 { margin:0 0 10px; font-family:'Fraunces', serif; font-style:italic; font-weight:500; font-size:15px; color:var(--ink); }
+  .effOpt { display:flex; align-items:center; gap:9px; padding:6px 0; font-size:12px; letter-spacing:0.02em; color:var(--ink-dim); cursor:pointer; }
+  .effOpt input { accent-color: var(--teal); width:14px; height:14px; cursor:pointer; }
+  .effOpt.active { color: var(--ink); }
+  footer { position:absolute; bottom:0; left:0; right:0; padding:clamp(16px,3vw,30px); display:flex; justify-content:space-between; align-items:flex-end; z-index:5; pointer-events:none; }
+  .caption { max-width:340px; font-size:12px; line-height:1.6; color:var(--ink-dim); }
+  .caption b { color:var(--ink); font-weight:500; }
+  .effectName { font-family:'Fraunces', serif; font-style:italic; font-size:clamp(16px,2.2vw,22px); color:var(--teal); text-align:right; text-shadow:0 0 14px rgba(94,234,212,0.4); }
+  #overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:18px; text-align:center; padding:24px; z-index:10; background:var(--bg-deep); }
+  #overlay h1 { font-family:'Fraunces', serif; font-weight:300; font-style:italic; font-size:clamp(26px,5vw,42px); margin:0; color:var(--ink); }
+  #overlay h1 span { color:var(--teal); font-style:normal; }
+  #overlay p { max-width:420px; font-size:13px; color:var(--ink-dim); line-height:1.7; margin:0; }
+  #startBtn { background:var(--teal); color:#04211c; border:none; font-weight:500; padding:14px 30px; font-size:12px; border-radius:999px; cursor:pointer; font-family:'IBM Plex Mono', monospace; letter-spacing:0.08em; text-transform:uppercase; }
+  #startBtn:hover { background:#7ff3de; }
+  #overlay.hidden { display:none; }
+  .hint { font-size:11px; color:#4b5f5a; letter-spacing:0.05em; }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <video id="video" playsinline></video>
+  <canvas id="scene"></canvas>
+  <div class="veil"></div>
+
+  <header>
+    <div class="wordmark">STIR<span>.</span></div>
+    <div class="headerRight">
+      <div class="status" id="status"><span class="dot"></span><span id="statusText">waiting</span></div>
+      <button class="gearBtn" id="gearBtn" title="Choose effects">⚙</button>
+    </div>
+  </header>
+
+  <div id="panel">
+    <h3>Effects in rotation</h3>
+    <div id="effList"></div>
+  </div>
+
+  <footer>
+    <div class="caption"><b>Frame it with both hands.</b><br>Thumb + index of each hand mark the corners. Hold both hands up to charge and shift effects. For the Particle Globe: lift your framed hands up to set it free, spread hands to explode it, bring them together to reform, and make a fist then open it to dismiss.</div>
+    <div class="effectName" id="effectName">Black &amp; White</div>
+  </footer>
+
+  <div id="overlay">
+    <h1>Stir the dark.<br><span>Frame the light.</span></h1>
+    <p>STIR watches both hands through your camera. Extend your thumb and index finger on each hand — the shape drawn between all four fingertips becomes a window into a different effect. Hold the frame steady to cycle through it. Nothing is recorded or sent anywhere.</p>
+    <button id="startBtn">Turn on camera</button>
+    <div class="hint" id="permHint"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+<script>
+(function(){
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('scene');
+  const ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const permHint = document.getElementById('permHint');
+  const statusEl = document.getElementById('status');
+  const statusText = document.getElementById('statusText');
+  const effectNameEl = document.getElementById('effectName');
+  const gearBtn = document.getElementById('gearBtn');
+  const panel = document.getElementById('panel');
+  const effListEl = document.getElementById('effList');
+
+  let frameCanvas = document.createElement('canvas');
+  let frameCtx = frameCanvas.getContext('2d');
+  let pixelCanvas = document.createElement('canvas');
+  let pixelCtx = pixelCanvas.getContext('2d');
+  let glowCanvas = document.createElement('canvas');
+  let glowCtx = glowCanvas.getContext('2d');
+  let matrixCanvas = document.createElement('canvas');
+  let matrixCtx = matrixCanvas.getContext('2d');
+
+  const MATRIX_CHARS = '01アイウエオカキクケコサシスセソタチツテト$#%&*+-<>/\\[]{}';
+  let matrixCols = [];
+  function setupMatrix(){
+    const colWidth = 16;
+    const count = Math.ceil(canvas.width / colWidth);
+    matrixCols = [];
+    for (let i = 0; i < count; i++){
+      matrixCols.push({
+        x: i * colWidth,
+        y: Math.random() * -canvas.height,
+        speed: 80 + Math.random() * 120,
+        char: MATRIX_CHARS[Math.floor(Math.random() * MATRIX_CHARS.length)]
+      });
+    }
+  }
+
+  function resize(){
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    frameCanvas.width = canvas.width;
+    frameCanvas.height = canvas.height;
+    glowCanvas.width = Math.max(1, Math.floor(canvas.width / 2));
+    glowCanvas.height = Math.max(1, Math.floor(canvas.height / 2));
+    matrixCanvas.width = canvas.width;
+    matrixCanvas.height = canvas.height;
+    setupMatrix();
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function drawMatrixRain(dt){
+    matrixCtx.fillStyle = 'rgba(2,8,4,0.18)';
+    matrixCtx.fillRect(0, 0, matrixCanvas.width, matrixCanvas.height);
+    matrixCtx.font = '14px monospace';
+    matrixCtx.fillStyle = 'rgba(80,255,140,0.5)';
+    matrixCols.forEach(c => {
+      c.y += c.speed * dt;
+      if (c.y > matrixCanvas.height + 20){
+        c.y = -20;
+        c.speed = 80 + Math.random() * 120;
+      }
+      if (Math.random() < 0.02) c.char = MATRIX_CHARS[Math.floor(Math.random() * MATRIX_CHARS.length)];
+      matrixCtx.fillText(c.char, c.x, c.y);
+    });
+  }
+
+  function isFist(landmarks){
+    const wrist = landmarks[0];
+    const tips = [8, 12, 16, 20], pips = [6, 10, 14, 18];
+    let curled = 0;
+    for (let i = 0; i < 4; i++){
+      const tip = landmarks[tips[i]], pip = landmarks[pips[i]];
+      const dTip = Math.hypot(tip.x - wrist.x, tip.y - wrist.y);
+      const dPip = Math.hypot(pip.x - wrist.x, pip.y - wrist.y);
+      if (dTip < dPip) curled++;
+    }
+    return curled >= 3;
+  }
+
+  // ---- helpers ----
+  function hexToRgba(hex, a){
+    const v = hex.replace('#','');
+    const r = parseInt(v.substring(0,2),16);
+    const g = parseInt(v.substring(2,4),16);
+    const b = parseInt(v.substring(4,6),16);
+    return `rgba(${r},${g},${b},${a})`;
+  }
+  function lerp(a,b,t){ return a + (b-a)*t; }
+  function lerpColor(hexA, hexB, t){
+    const a = hexA.replace('#',''), b = hexB.replace('#','');
+    const ar=parseInt(a.substring(0,2),16), ag=parseInt(a.substring(2,4),16), ab=parseInt(a.substring(4,6),16);
+    const br=parseInt(b.substring(0,2),16), bg=parseInt(b.substring(2,4),16), bb=parseInt(b.substring(4,6),16);
+    const r=Math.round(lerp(ar,br,t)), g=Math.round(lerp(ag,bg,t)), bl=Math.round(lerp(ab,bb,t));
+    return `#${r.toString(16).padStart(2,'0')}${g.toString(16).padStart(2,'0')}${bl.toString(16).padStart(2,'0')}`;
+  }
+
+  // ---- effects (all start enabled; user can toggle which are in rotation) ----
+  const EFFECTS = [
+    { id:'bw',    name: 'Black & White', filter: 'grayscale(1) contrast(1.08)', enabled: true },
+    { id:'inv',   name: 'Invert',        filter: 'invert(1) hue-rotate(180deg)', enabled: true },
+    { id:'blur',  name: 'Blur / Glow',   filter: 'blur(7px) brightness(1.18) saturate(1.35)', enabled: true },
+    { id:'pix',   name: 'Pixelate',      special: 'pixelate', enabled: true },
+    { id:'therm', name: 'Thermal',       filter: 'grayscale(1) sepia(1) saturate(6) hue-rotate(185deg) contrast(1.3)', enabled: true },
+    { id:'globe', name: 'Particle Globe', special: 'globe', enabled: true },
+  ];
+  let effectIdx = 0;
+
+  function enabledEffects(){ return EFFECTS.filter(e => e.enabled); }
+  function currentEffect(){
+    const list = enabledEffects();
+    if (list.length === 0) return null;
+    if (effectIdx >= list.length) effectIdx = 0;
+    return list[effectIdx];
+  }
+  function refreshEffectLabel(){
+    const eff = currentEffect();
+    effectNameEl.textContent = eff ? eff.name : 'No effects selected';
+  }
+
+  function buildPanel(){
+    effListEl.innerHTML = '';
+    EFFECTS.forEach(eff => {
+      const row = document.createElement('label');
+      row.className = 'effOpt' + (eff.enabled ? ' active' : '');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = eff.enabled;
+      cb.addEventListener('change', () => {
+        const willEnable = cb.checked;
+        const activeCount = EFFECTS.filter(e=>e.enabled).length;
+        if (!willEnable && activeCount <= 1){
+          cb.checked = true;
+          return;
+        }
+        eff.enabled = willEnable;
+        row.classList.toggle('active', willEnable);
+        effectIdx = 0;
+        refreshEffectLabel();
+      });
+      row.appendChild(cb);
+      const span = document.createElement('span');
+      span.textContent = eff.name;
+      row.appendChild(span);
+      effListEl.appendChild(row);
+    });
+  }
+  buildPanel();
+  refreshEffectLabel();
+
+  gearBtn.addEventListener('click', () => panel.classList.toggle('open'));
+  document.addEventListener('click', (e) => {
+    if (!panel.contains(e.target) && e.target !== gearBtn){
+      panel.classList.remove('open');
+    }
+  });
+
+  // ---- hold-to-shift state ----
+  let holdProgress = 0;
+  const HOLD_SECONDS = 1.5;
+  let lastT = performance.now();
+  let flashUntil = 0;
+
+  // ---- globe free-float state ----
+  let globeMode = 'framed'; // 'framed' | 'free'
+  let liftBaselineY = null;
+  const LIFT_THRESHOLD = 90;
+  let freeCenter = null;
+  let freeExplode = 0;
+  let anyHandWasFist = false;
+
+  function centroidOf(poly){
+    let sx=0, sy=0;
+    poly.forEach(p=>{ sx+=p.x; sy+=p.y; });
+    return { x: sx/poly.length, y: sy/poly.length };
+  }
+
+  function drawFreeGlobe(center, explodeFactor, dt, now){
+    ctx.save();
+    ctx.filter = 'blur(9px) brightness(0.42) saturate(0.7)';
+    ctx.drawImage(frameCanvas, 0, 0);
+    ctx.filter = 'none';
+    ctx.restore();
+
+    drawMatrixRain(dt);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.5;
+    ctx.drawImage(matrixCanvas, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    const minR = Math.min(canvas.width, canvas.height) * 0.30;
+    const maxR = Math.min(canvas.width, canvas.height) * 0.66;
+    const radius = lerp(minR, maxR, explodeFactor);
+    drawGlobeLayer(center, radius, dt, now, explodeFactor);
+    compositeGlobeOnto(ctx);
+  }
+
+  // ---- globe state ----
+  function fibonacciSphere(n){
+    const pts = [];
+    const golden = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < n; i++){
+      const y = 1 - (i / (n - 1)) * 2;
+      const r = Math.sqrt(Math.max(0, 1 - y*y));
+      const theta = golden * i;
+      pts.push({
+        x: Math.cos(theta) * r, y: y, z: Math.sin(theta) * r,
+        rf: 0.68 + Math.random() * 0.64,      // radial jitter so the shell has soft thickness, no hard edge
+        phase: Math.random() * Math.PI * 2,   // per-particle twinkle offset
+        freq: 0.8 + Math.random() * 1.4,
+        outwardBias: Math.random()            // how far this particle flies when exploded
+      });
+    }
+    return pts;
+  }
+  const GLOBE_POINTS = fibonacciSphere(750);
+  let globeAngle = 0;
+  let smoothedBlend = 0;
+  let latestFace = null; // {x,y,r} in screen space
+
+  function drawGlobeLayer(center, radius, dt, now, explodeFactor){
+    explodeFactor = explodeFactor || 0;
+    globeAngle += dt * 0.4;
+    glowCtx.globalCompositeOperation = 'source-over';
+    glowCtx.fillStyle = 'rgba(2,6,12,0.4)';
+    glowCtx.fillRect(0, 0, glowCanvas.width, glowCanvas.height);
+
+    const scale = glowCanvas.width / canvas.width;
+    const gcx = center.x * scale, gcy = center.y * scale, gr = radius * scale;
+
+    // soft atmospheric glow behind the particles — no defined edge, just fades to nothing
+    glowCtx.globalCompositeOperation = 'lighter';
+    const neb = glowCtx.createRadialGradient(gcx, gcy, 0, gcx, gcy, gr * 1.9);
+    neb.addColorStop(0, 'rgba(59,130,246,0.16)');
+    neb.addColorStop(0.5, 'rgba(29,78,216,0.08)');
+    neb.addColorStop(1, 'rgba(29,78,216,0)');
+    glowCtx.fillStyle = neb;
+    glowCtx.beginPath();
+    glowCtx.arc(gcx, gcy, gr * 1.9, 0, Math.PI * 2);
+    glowCtx.fill();
+
+    const cosA = Math.cos(globeAngle), sinA = Math.sin(globeAngle);
+    for (let i = 0; i < GLOBE_POINTS.length; i++){
+      const p = GLOBE_POINTS[i];
+      const x1 = p.x * cosA + p.z * sinA;
+      const z1 = -p.x * sinA + p.z * cosA;
+      const dz = (z1 + 1) / 2;
+      const rf = p.rf;
+      const posMag = rf * (1 + explodeFactor * (1.6 + p.outwardBias * 2.0));
+      const sx = gcx + x1 * gr * posMag;
+      const sy = gcy + p.y * gr * 0.92 * posMag;
+      const edgeFade = Math.max(0, 1 - Math.abs(rf - 1) / 0.34); // fades out well before the nominal radius
+      const twinkle = 0.7 + 0.3 * Math.sin(now * 0.0016 * p.freq + p.phase);
+      const size = Math.max(0.5, (0.75 + dz * 1.5) * scale * 1.4 * (0.6 + edgeFade * 0.6));
+      const alpha = (0.16 + dz * 0.42) * edgeFade * twinkle * (1 - explodeFactor * 0.3);
+      if (alpha <= 0.01) continue;
+      const col = lerpColor('#1d4ed8', '#eaf6ff', dz);
+      glowCtx.fillStyle = hexToRgba(col, alpha);
+      glowCtx.beginPath();
+      glowCtx.arc(sx, sy, size, 0, Math.PI * 2);
+      glowCtx.fill();
+    }
+    glowCtx.globalCompositeOperation = 'source-over';
+  }
+
+  function compositeGlobeOnto(mainCtx){
+    mainCtx.save();
+    mainCtx.globalCompositeOperation = 'lighter';
+    mainCtx.filter = 'blur(7px)';
+    mainCtx.globalAlpha = 0.9;
+    mainCtx.drawImage(glowCanvas, 0, 0, canvas.width, canvas.height);
+    mainCtx.filter = 'none';
+    mainCtx.globalAlpha = 1;
+    mainCtx.drawImage(glowCanvas, 0, 0, canvas.width, canvas.height);
+    mainCtx.globalCompositeOperation = 'source-over';
+    mainCtx.restore();
+  }
+
+  function convexHull(points){
+    if (points.length < 3) return points;
+    const pts = [...points].sort((a,b)=> a.x - b.x || a.y - b.y);
+    const cross = (O,A,B)=> (A.x-O.x)*(B.y-O.y) - (A.y-O.y)*(B.x-O.x);
+    const lower = [];
+    for (const p of pts){
+      while (lower.length >= 2 && cross(lower[lower.length-2], lower[lower.length-1], p) <= 0) lower.pop();
+      lower.push(p);
+    }
+    const upper = [];
+    for (let i = pts.length - 1; i >= 0; i--){
+      const p = pts[i];
+      while (upper.length >= 2 && cross(upper[upper.length-2], upper[upper.length-1], p) <= 0) upper.pop();
+      upper.push(p);
+    }
+    upper.pop(); lower.pop();
+    return lower.concat(upper);
+  }
+
+  function pathFromPoints(ctx, poly){
+    ctx.beginPath();
+    ctx.moveTo(poly[0].x, poly[0].y);
+    for (let i=1; i<poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+    ctx.closePath();
+  }
+
+  function boundingBoxOf(poly){
+    const minX = Math.min(...poly.map(p=>p.x));
+    const maxX = Math.max(...poly.map(p=>p.x));
+    const minY = Math.min(...poly.map(p=>p.y));
+    const maxY = Math.max(...poly.map(p=>p.y));
+    return {minX, minY, maxX, maxY, w: maxX-minX, h: maxY-minY};
+  }
+
+  function applyPixelateInPoly(poly){
+    const box = boundingBoxOf(poly);
+    const pixelSize = 16;
+    const w = Math.max(1, Math.floor(box.w / pixelSize));
+    const h = Math.max(1, Math.floor(box.h / pixelSize));
+    pixelCanvas.width = w;
+    pixelCanvas.height = h;
+    pixelCtx.imageSmoothingEnabled = true;
+    pixelCtx.drawImage(frameCanvas, box.minX, box.minY, box.w, box.h, 0, 0, w, h);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(pixelCanvas, 0, 0, w, h, box.minX, box.minY, box.w, box.h);
+    ctx.imageSmoothingEnabled = true;
+  }
+
+  function onFaceResults(results){
+    if (results.multiFaceLandmarks && results.multiFaceLandmarks.length){
+      const lm = results.multiFaceLandmarks[0];
+      let minX=1, maxX=0, minY=1, maxY=0;
+      for (const p of lm){
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const cx = (1 - (minX+maxX)/2) * canvas.width;
+      const cy = ((minY+maxY)/2) * canvas.height;
+      const rx = (maxX-minX) * canvas.width / 2;
+      const ry = (maxY-minY) * canvas.height / 2;
+      latestFace = { x: cx, y: cy, r: Math.max(rx, ry) };
+    } else {
+      latestFace = null;
+    }
+  }
+
+  function onResults(results){
+    const now = performance.now();
+    const dt = (now - lastT) / 1000;
+    lastT = now;
+
+    frameCtx.save();
+    frameCtx.scale(-1, 1);
+    frameCtx.drawImage(video, -frameCanvas.width, 0, frameCanvas.width, frameCanvas.height);
+    frameCtx.restore();
+
+    ctx.drawImage(frameCanvas, 0, 0);
+
+    const handsRes = results.multiHandLandmarks || [];
+    const handPoints = handsRes.map(lm => {
+      const thumb = lm[4], index = lm[8];
+      return {
+        thumb: { x: (1 - thumb.x) * canvas.width, y: thumb.y * canvas.height },
+        index: { x: (1 - index.x) * canvas.width, y: index.y * canvas.height }
+      };
+    });
+
+    const eff = currentEffect();
+    const isGlobe = !!(eff && eff.special === 'globe');
+    if (!isGlobe){
+      globeMode = 'framed';
+      liftBaselineY = null;
+      freeCenter = null;
+      freeExplode = 0;
+      anyHandWasFist = false;
+    }
+
+    if (isGlobe && globeMode === 'free' && handPoints.length === 0){
+      // hands lost while free-floating — keep it frozen in place rather than snapping away
+      if (freeCenter){
+        drawFreeGlobe(freeCenter, freeExplode, dt, now);
+      }
+      holdProgress = 0;
+      if (now < flashUntil){
+        ctx.fillStyle = 'rgba(94,234,212,0.10)';
+        ctx.fillRect(0,0,canvas.width, canvas.height);
+      }
+      return;
+    }
+
+    if (handPoints.length > 0){
+      let pts = [];
+      handPoints.forEach(h => { pts.push(h.thumb, h.index); });
+
+      let poly;
+      if (pts.length >= 3){
+        poly = convexHull(pts);
+      } else {
+        const box = boundingBoxOf(pts);
+        const pad = 26;
+        poly = [
+          {x: box.minX-pad, y: box.minY-pad},
+          {x: box.maxX+pad, y: box.minY-pad},
+          {x: box.maxX+pad, y: box.maxY+pad},
+          {x: box.minX-pad, y: box.maxY+pad},
+        ];
+      }
+
+      let spreadNorm = 0;
+      if (handPoints.length >= 2){
+        const sorted = [...handPoints].sort((a,b)=> a.index.x - b.index.x);
+        const left = sorted[0].index, right = sorted[sorted.length-1].index;
+        const dist = Math.hypot(right.x-left.x, right.y-left.y);
+        const minSpread = 140, maxSpread = canvas.width * 0.85;
+        spreadNorm = Math.max(0, Math.min(1, (dist - minSpread) / (maxSpread - minSpread)));
+      }
+
+      if (isGlobe && globeMode === 'free'){
+        // ---- FREE-FLOATING GLOBE ----
+        const target = centroidOf(pts);
+        if (!freeCenter) freeCenter = { x: target.x, y: target.y };
+        freeCenter.x += (target.x - freeCenter.x) * 0.15;
+        freeCenter.y += (target.y - freeCenter.y) * 0.15;
+
+        freeExplode += (spreadNorm - freeExplode) * 0.08;
+
+        drawFreeGlobe(freeCenter, freeExplode, dt, now);
+
+        // fist-then-open dismisses the globe
+        const fistNow = handsRes.some(lm => isFist(lm));
+        if (fistNow){
+          anyHandWasFist = true;
+        } else if (anyHandWasFist){
+          globeMode = 'framed';
+          liftBaselineY = null;
+          freeCenter = null;
+          freeExplode = 0;
+          anyHandWasFist = false;
+          flashUntil = now + 250;
+        }
+        holdProgress = 0;
+
+      } else if (isGlobe){
+        // ---- FRAMED GLOBE (small, anchored, checking for the lift gesture) ----
+        smoothedBlend += (spreadNorm - smoothedBlend) * 0.08;
+
+        const box = boundingBoxOf(poly);
+        const fallbackCenter = { x: (box.minX+box.maxX)/2, y: (box.minY+box.maxY)/2 };
+        const fallbackR = Math.max(box.w, box.h) * 0.6;
+        const small = latestFace ? { x: latestFace.x, y: latestFace.y, r: latestFace.r * 1.6 } : { x: fallbackCenter.x, y: fallbackCenter.y, r: fallbackR };
+        const big = { x: canvas.width/2, y: canvas.height/2, r: Math.min(canvas.width, canvas.height) * 0.62 };
+
+        const center = { x: lerp(small.x, big.x, smoothedBlend), y: lerp(small.y, big.y, smoothedBlend) };
+        const radius = lerp(small.r, big.r, smoothedBlend);
+
+        ctx.save();
+        if (smoothedBlend < 0.95){ pathFromPoints(ctx, poly); ctx.clip(); }
+        ctx.fillStyle = `rgba(2,6,12,${0.12 + smoothedBlend*0.72})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        drawGlobeLayer(center, radius, dt, now, 0);
+        compositeGlobeOnto(ctx);
+        ctx.restore();
+
+        // lift-to-detach: form the frame, then raise both hands
+        if (handPoints.length >= 2){
+          const avgY = pts.reduce((s,p)=>s+p.y,0) / pts.length;
+          if (liftBaselineY === null) liftBaselineY = avgY;
+          if (liftBaselineY - avgY > LIFT_THRESHOLD){
+            globeMode = 'free';
+            const c = centroidOf(pts);
+            freeCenter = { x: c.x, y: c.y };
+            freeExplode = spreadNorm;
+            liftBaselineY = null;
+            flashUntil = now + 250;
+          }
+        } else {
+          liftBaselineY = null;
+        }
+
+        const uiAlpha = 1 - smoothedBlend;
+        if (uiAlpha > 0.02){
+          ctx.save();
+          ctx.globalAlpha = uiAlpha;
+          pathFromPoints(ctx, poly);
+          ctx.strokeStyle = 'rgba(94,234,212,0.8)';
+          ctx.lineWidth = 1.6;
+          ctx.shadowColor = 'rgba(94,234,212,0.6)';
+          ctx.shadowBlur = 10;
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.save();
+          ctx.globalAlpha = uiAlpha;
+          pts.forEach(p => {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 6, 0, Math.PI*2);
+            ctx.strokeStyle = 'rgba(231,243,240,0.85)';
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+          });
+          ctx.restore();
+        }
+
+        // two-hand gauge: charges while both hands are held up (paused while actively zooming/lifting)
+        const activelyZooming = spreadNorm > 0.2;
+        if (handPoints.length >= 2){
+          const sorted = [...handPoints].sort((a,b)=> a.index.x - b.index.x);
+          const left = sorted[0].index, right = sorted[sorted.length-1].index;
+
+          if (!activelyZooming){
+            holdProgress = Math.min(1, holdProgress + dt / HOLD_SECONDS);
+          }
+
+          if (holdProgress > 0){
+            ctx.save();
+            const cx = left.x + (right.x - left.x) * holdProgress;
+            const cy = left.y + (right.y - left.y) * holdProgress;
+            ctx.globalAlpha = uiAlpha;
+            ctx.beginPath();
+            ctx.moveTo(left.x, left.y);
+            ctx.lineTo(cx, cy);
+            ctx.strokeStyle = '#5eead4';
+            ctx.lineWidth = 3;
+            ctx.shadowColor = 'rgba(94,234,212,0.8)';
+            ctx.shadowBlur = 12;
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          if (holdProgress >= 1){
+            const list = enabledEffects();
+            if (list.length > 0){
+              effectIdx = (effectIdx + 1) % list.length;
+              refreshEffectLabel();
+            }
+            holdProgress = 0;
+            flashUntil = now + 220;
+          }
+        } else {
+          holdProgress = 0;
+        }
+
+      } else {
+        // ---- NON-GLOBE EFFECTS (unchanged) ----
+        smoothedBlend = Math.max(0, smoothedBlend - 0.08);
+        ctx.save();
+        pathFromPoints(ctx, poly);
+        ctx.clip();
+        if (eff.special === 'pixelate'){
+          applyPixelateInPoly(poly);
+        } else {
+          ctx.filter = eff.filter;
+          ctx.drawImage(frameCanvas, 0, 0);
+          ctx.filter = 'none';
+        }
+        ctx.restore();
+
+        ctx.save();
+        pathFromPoints(ctx, poly);
+        ctx.strokeStyle = 'rgba(94,234,212,0.8)';
+        ctx.lineWidth = 1.6;
+        ctx.shadowColor = 'rgba(94,234,212,0.6)';
+        ctx.shadowBlur = 10;
+        ctx.stroke();
+        ctx.restore();
+
+        pts.forEach(p => {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 6, 0, Math.PI*2);
+          ctx.strokeStyle = 'rgba(231,243,240,0.85)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        });
+
+        if (handPoints.length >= 2){
+          const sorted = [...handPoints].sort((a,b)=> a.index.x - b.index.x);
+          const left = sorted[0].index, right = sorted[sorted.length-1].index;
+          holdProgress = Math.min(1, holdProgress + dt / HOLD_SECONDS);
+
+          ctx.save();
+          const cx = left.x + (right.x - left.x) * holdProgress;
+          const cy = left.y + (right.y - left.y) * holdProgress;
+          ctx.beginPath();
+          ctx.moveTo(left.x, left.y);
+          ctx.lineTo(cx, cy);
+          ctx.strokeStyle = '#5eead4';
+          ctx.lineWidth = 3;
+          ctx.shadowColor = 'rgba(94,234,212,0.8)';
+          ctx.shadowBlur = 12;
+          ctx.stroke();
+          ctx.restore();
+
+          if (holdProgress >= 1){
+            const list = enabledEffects();
+            if (list.length > 0){
+              effectIdx = (effectIdx + 1) % list.length;
+              refreshEffectLabel();
+            }
+            holdProgress = 0;
+            flashUntil = now + 220;
+          }
+        } else {
+          holdProgress = 0;
+        }
+      }
+    } else {
+      holdProgress = 0;
+      smoothedBlend = Math.max(0, smoothedBlend - 0.08);
+    }
+
+    if (now < flashUntil){
+      ctx.fillStyle = 'rgba(94,234,212,0.10)';
+      ctx.fillRect(0,0,canvas.width, canvas.height);
+    }
+  }
+
+  const hands = new Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+  });
+  hands.setOptions({
+    maxNumHands: 2,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.6,
+    minTrackingConfidence: 0.5
+  });
+  hands.onResults(onResults);
+
+  const faceMesh = new FaceMesh({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+  });
+  faceMesh.setOptions({
+    maxNumFaces: 1,
+    refineLandmarks: false,
+    minDetectionConfidence: 0.6,
+    minTrackingConfidence: 0.5
+  });
+  faceMesh.onResults(onFaceResults);
+
+  let camera = null;
+
+  async function start(){
+    try {
+      statusText.textContent = 'starting camera…';
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 720 }, audio: false });
+      video.srcObject = stream;
+      await video.play();
+
+      overlay.classList.add('hidden');
+      statusEl.classList.add('live');
+      statusText.textContent = 'live';
+      lastT = performance.now();
+
+      camera = new Camera(video, {
+        onFrame: async () => {
+          await hands.send({image: video});
+          const eff = currentEffect();
+          if (eff && eff.special === 'globe'){
+            await faceMesh.send({image: video});
+          } else {
+            latestFace = null;
+          }
+        },
+        width: 960,
+        height: 720
+      });
+      camera.start();
+    } catch (err) {
+      permHint.textContent = 'Camera access was blocked or unavailable — check your browser permissions and reload.';
+      statusText.textContent = 'no camera';
+      console.error(err);
+    }
+  }
+
+  startBtn.addEventListener('click', start);
+})();
+</script>
+</body>
+</html>
